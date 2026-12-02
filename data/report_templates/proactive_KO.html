@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Proactive 보고서 - {{ data.primary_patient.name | default('환자') }}</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 1.5cm 2cm;
+            @bottom-center {
+                content: counter(page) " / " counter(pages) " 페이지";
+                font-size: 8pt;
+                color: #999;
+            }
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+            font-size: 9.5pt;
+            line-height: 1.6;
+            color: #2c3e50;
+            padding: 0;
+        }
+        .report-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 3px solid #2980b9;
+            padding-bottom: 12px;
+            margin-bottom: 20px;
+        }
+        .report-header .logo-area { flex: 0 0 auto; }
+        .report-header .logo-area img { max-height: 50px; }
+        .report-header .title-area { flex: 1; text-align: right; }
+        .report-header h1 { font-size: 20pt; color: #2980b9; margin-bottom: 4px; }
+        .report-header .subtitle { font-size: 10pt; color: #7f8c8d; }
+        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; }
+        .info-box { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 6px; padding: 12px 15px; }
+        .info-box h3 { font-size: 9pt; color: #7f8c8d; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; border-bottom: 1px solid #dee2e6; padding-bottom: 4px; }
+        .info-box .info-row { display: flex; justify-content: space-between; padding: 2px 0; }
+        .info-box .info-label { color: #6c757d; font-size: 8.5pt; }
+        .info-box .info-value { font-weight: 600; font-size: 8.5pt; }
+        .status-section { text-align: center; margin: 20px 0; padding: 15px; border-radius: 8px; }
+        .status-section.carrier { background: linear-gradient(135deg, #fff5f5, #ffe3e3); border: 2px solid #dc3545; }
+        .status-section.uncertain { background: linear-gradient(135deg, #fffbeb, #fff3cd); border: 2px solid #ffc107; }
+        .status-section.negative { background: linear-gradient(135deg, #f0fff4, #d4edda); border: 2px solid #28a745; }
+        .status-badge { display: inline-block; padding: 6px 24px; border-radius: 20px; color: white; font-weight: bold; font-size: 12pt; }
+        .status-badge.carrier { background: #dc3545; }
+        .status-badge.uncertain { background: #ffc107; color: #333; }
+        .status-badge.negative { background: #28a745; }
+        .status-section.actionable { background: linear-gradient(135deg, #fffbeb, #fff3cd); border: 2px solid #d97706; }
+        .status-section.normal { background: linear-gradient(135deg, #f0fff4, #d4edda); border: 2px solid #28a745; }
+        .status-badge.actionable { background: #d97706; }
+        .status-badge.normal { background: #28a745; }
+        .status-summary { margin-top: 8px; font-size: 9.5pt; color: #555; }
+        h2 { font-size: 13pt; color: #2c3e50; margin: 25px 0 10px; padding-bottom: 5px; border-bottom: 2px solid #3498db; }
+        .qc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 10px 0 20px; }
+        .qc-card { background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 6px; padding: 10px; text-align: center; }
+        .qc-card .qc-value { font-size: 14pt; font-weight: bold; color: #2c3e50; }
+        .qc-card .qc-label { font-size: 7.5pt; color: #7f8c8d; margin-top: 3px; }
+        table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 8pt; }
+        th { background: #2980b9; color: white; padding: 6px 5px; text-align: left; font-size: 7.5pt; font-weight: 600; }
+        td { padding: 5px; border-bottom: 1px solid #ecf0f1; vertical-align: top; }
+        tr:nth-child(even) { background: #f8f9fa; }
+        .cls-pathogenic { color: #dc3545; font-weight: bold; }
+        .cls-likely-pathogenic { color: #fd7e14; font-weight: bold; }
+        .cls-vus { color: #856404; font-weight: bold; }
+        .cls-likely-benign { color: #20c997; }
+        .cls-benign { color: #28a745; }
+        .disease-card { background: #f8f9fa; border-left: 4px solid #3498db; padding: 10px 15px; margin: 8px 0; border-radius: 0 6px 6px 0; }
+        .disease-card .disease-name { font-weight: bold; font-size: 10pt; color: #2c3e50; }
+        .disease-card .disease-detail { font-size: 8.5pt; color: #6c757d; margin-top: 3px; }
+        .disclaimer { background: #fff3cd; border: 1px solid #ffc107; padding: 12px 15px; border-radius: 6px; margin: 20px 0; font-size: 8pt; color: #856404; }
+        .report-footer { margin-top: 30px; padding-top: 15px; border-top: 2px solid #e9ecef; font-size: 7.5pt; color: #7f8c8d; }
+        .report-footer .footer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .page-break { page-break-before: always; }
+        .text-center { text-align: center; }
+        .text-right { text-align: right; }
+        .text-muted { color: #7f8c8d; }
+        .mt-10 { margin-top: 10px; }
+        .clinical-statement {
+            font-size: 8.5pt;
+            color: #64748b;
+            line-height: 1.45;
+            text-align: justify;
+            margin-top: 14px;
+            margin-bottom: 12px;
+            background: #f8f9fa;
+            padding: 10px 12px;
+            border-radius: 6px;
+        }
+        .badge-actionable {
+            display: inline-block;
+            background: #fef3c7;
+            color: #92400e;
+            font-size: 7.5pt;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+        .badge-normal {
+            display: inline-block;
+            background: #d4edda;
+            color: #155724;
+            font-size: 7.5pt;
+            font-weight: 500;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+        .badge-variant {
+            display: inline-block;
+            background: #fef3c7;
+            color: #92400e;
+            font-size: 7.5pt;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+        .badge-ref {
+            display: inline-block;
+            background: #f1f5f9;
+            color: #64748b;
+            font-size: 7.5pt;
+            font-weight: 500;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+        .drug-rec-table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 8pt; }
+        .drug-rec-table th { background: #2980b9; color: white; padding: 6px 5px; text-align: left; font-size: 7.5pt; font-weight: 600; }
+        .drug-rec-table td { padding: 5px; border-bottom: 1px solid #ecf0f1; vertical-align: top; font-size: 7.5pt; }
+        .drug-rec-table tr:nth-child(even) { background: #f8f9fa; }
+        .drug-name { font-weight: 600; text-transform: capitalize; }
+        .rec-text { font-size: 7pt; line-height: 1.3; }
+    </style>
+</head>
+<body>
+
+<div class="report-header">
+    <div class="logo-area">
+        {% if data.report_metadata and data.report_metadata.logo_path %}
+        <img src="{{ data.report_metadata.logo_path }}" alt="Logo">
+        {% endif %}
+    </div>
+    <div class="title-area">
+        <h1>Proactive 보고서</h1>
+        <div class="subtitle">Proactive</div>
+    </div>
+</div>
+
+<div class="info-grid">
+    <div class="info-box">
+        <h3>환자 정보</h3>
+        <div class="info-row">
+            <span class="info-label">이름</span>
+            <span class="info-value">{{ data.primary_patient.name | default('N/A') }}</span>
+        </div>
+        {% if data.primary_patient.dob %}
+        <div class="info-row">
+            <span class="info-label">생년월일</span>
+            <span class="info-value">{{ data.primary_patient.dob }}</span>
+        </div>
+        {% endif %}
+        {% if data.primary_patient.gender %}
+        <div class="info-row">
+            <span class="info-label">성별</span>
+            <span class="info-value">{{ data.primary_patient.gender }}</span>
+        </div>
+        {% endif %}
+        {% if data.primary_patient.ethnicity %}
+        <div class="info-row">
+            <span class="info-label">민족</span>
+            <span class="info-value">{{ data.primary_patient.ethnicity }}</span>
+        </div>
+        {% endif %}
+    </div>
+    <div class="info-box">
+        <h3>보고서 정보</h3>
+        <div class="info-row">
+            <span class="info-label">주문번호</span>
+            <span class="info-value">{{ data.report_metadata.order_id | default('N/A') }}</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">보고일</span>
+            <span class="info-value">{{ data.report_metadata.report_date | default('N/A') }}</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">파이프라인 버전</span>
+            <span class="info-value">{{ data.report_metadata.pipeline_version | default('N/A') }}</span>
+        </div>
+        <div class="info-row">
+            <span class="info-label">보고서 버전</span>
+            <span class="info-value">{{ data.report_metadata.report_version | default('N/A') }}</span>
+        </div>
+    </div>
+</div>
+
+<p class="text-muted" style="font-size:8.5pt;margin:0 0 12px;padding:0 4px;">
+    해석 대상 유전자 수: <strong>{{ data.genes_evaluated_count }}</strong> (주문 패널 기준)
+</p>
+{% if data.interpretation_genes and data.interpretation_genes | length > 0 %}
+<p style="font-size:8pt;color:#94a3b8;line-height:1.75;text-align:justify;margin:0 0 12px;padding:0 4px;">
+    {{ data.interpretation_genes | join(', ') }}
+</p>
+{% endif %}
+{% set _rm_pgx_gl = data.report_metadata if data.report_metadata else {} %}
+{% set _inc_pgx_gl = _rm_pgx_gl.get('include_pgx', true) %}
+{% if _inc_pgx_gl and data.pgx and data.pgx.genes_evaluated and data.pgx.genes_evaluated | length > 0 %}
+{% set pgx_ev = data.pgx.genes_evaluated %}
+<div style="margin-top:4px;padding-top:12px;border-top:1px solid #e9ecef;">
+    <p style="font-size:8.5pt;font-weight:600;color:#2c3e50;margin:0 0 6px;padding:0 4px;">약물유전체(PGx) 분석 대상 유전자</p>
+    <p style="font-size:8pt;color:#334155;margin:0 0 8px;line-height:1.4;padding:0 4px;">
+        본 보고서 약물유전체 해석 범위는 <strong>{{ pgx_ev | length }}</strong>개 유전자이며, 아래에는 분석 결과가 있는 <strong>{{ pgx_ev | length }}</strong>개 유전자 기호가 나열됩니다. PharmCAT(CPIC/DPWG) 및/또는 Curated(ClinPGx) 유전자형 분석을 포함합니다.
+    </p>
+    <p style="font-size:8pt;color:#94a3b8;line-height:1.8;text-align:justify;margin:0;padding:0 4px 12px;">
+        {{ pgx_ev | join(', ') }}
+    </p>
+</div>
+{% endif %}
+
+{% set status = data.carrier_status.status | default('negative') %}
+<div class="status-section {{ status }}">
+    <div>
+        {% if status == 'carrier' %}
+        <span class="status-badge carrier">변이 검출</span>
+        {% elif status == 'uncertain' %}
+        <span class="status-badge uncertain">임상적 의의 불확실</span>
+        {% else %}
+        <span class="status-badge negative">음성</span>
+        {% endif %}
+    </div>
+    <div class="status-summary">{{ data.carrier_status.summary | default('') }}</div>
+</div>
+
+<h2>QC 요약</h2>
+<div class="qc-grid">
+    <div class="qc-card">
+        <div class="qc-value">{% if data.qc_summary.mean_coverage is not none %}{{ "%.1f" | format(data.qc_summary.mean_coverage) }}x{% else %}N/A{% endif %}</div>
+        <div class="qc-label">평균 커버리지</div>
+    </div>
+    <div class="qc-card">
+        <div class="qc-value">{% if data.qc_summary.total_reads is not none %}{% if data.qc_summary.total_reads >= 1000000 %}{{ "%.1f" | format(data.qc_summary.total_reads / 1000000) }}M{% else %}{{ "{:,}".format(data.qc_summary.total_reads) }}{% endif %}{% else %}N/A{% endif %}</div>
+        <div class="qc-label">총 리드 수</div>
+    </div>
+    <div class="qc-card">
+        <div class="qc-value">{% if data.qc_summary.mapping_rate is not none %}{{ "%.1f" | format(data.qc_summary.mapping_rate) }}%{% else %}N/A{% endif %}</div>
+        <div class="qc-label">매핑률</div>
+    </div>
+    <div class="qc-card">
+        <div class="qc-value">{% if data.qc_summary.properly_paired_rate is not none %}{{ "%.1f" | format(data.qc_summary.properly_paired_rate) }}%{% else %}N/A{% endif %}</div>
+        <div class="qc-label">정상 페어링</div>
+    </div>
+</div>
+
+{% if data.disease_groups and data.disease_groups | length > 0 %}
+<h2>질환 요약</h2>
+{% for dg in data.disease_groups %}
+<div class="disease-card">
+    <div class="disease-name">{{ dg.disease }}</div>
+    <div class="disease-detail">
+        {{ dg.variant_count }}개 변이 확인
+        {% if dg.pathogenic_count > 0 %}&mdash; <strong>{{ dg.pathogenic_count }}개 병원성/병원성 가능</strong>{% endif %}
+    </div>
+</div>
+{% endfor %}
+{% endif %}
+
+<div class="page-break"></div>
+<h2>확정 변이 ({{ data.confirmed_variants | length }})</h2>
+
+{% if data.confirmed_variants | length > 0 %}
+<table>
+    <thead>
+        <tr>
+            <th>유전자</th>
+            <th>위치</th>
+            <th>HGVS.c</th>
+            <th>HGVS.p</th>
+            <th>접합성</th>
+            <th>분류</th>
+            <th>gnomAD AF</th>
+            <th>유전양식</th>
+            <th>관련 질환</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for v in data.confirmed_variants %}
+        <tr>
+            <td><strong>{{ v.gene | default('') }}</strong></td>
+            <td>{{ v.chrom | default('') }}:{{ v.pos | default('') }}</td>
+            <td>{{ v.hgvsc | default('') }}</td>
+            <td>{{ v.hgvsp | default('') }}</td>
+            <td>{{ v.zygosity | default('') }}</td>
+            <td>
+                {% set cls = v.classification | default('VUS') %}
+                {% if cls == 'Pathogenic' %}<span class="cls-pathogenic">병원성</span>
+                {% elif cls == 'Likely pathogenic' %}<span class="cls-likely-pathogenic">병원성 가능</span>
+                {% elif cls == 'VUS' %}<span class="cls-vus">의의 불확실</span>
+                {% elif cls == 'Likely benign' %}<span class="cls-likely-benign">양성 가능</span>
+                {% elif cls == 'Benign' %}<span class="cls-benign">양성</span>
+                {% else %}{{ cls }}{% endif %}
+            </td>
+            <td>{% if v.gnomad_af is not none %}{{ "%.6f" | format(v.gnomad_af) }}{% else %}N/A{% endif %}</td>
+            <td>{{ v.inheritance | default('') }}</td>
+            <td>
+                {% if v.diseases and v.diseases | length > 0 %}
+                    {% for d in v.diseases %}{{ d.name }}{% if not loop.last %}; {% endif %}{% endfor %}
+                {% elif v.clinvar_disease %}{{ v.clinvar_disease }}
+                {% else %}&mdash;{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="text-center text-muted mt-10">확정된 변이가 없습니다.</p>
+{% endif %}
+
+{% if data.confirmed_variants | length > 0 %}
+<h2>변이 상세</h2>
+{% for v in data.confirmed_variants %}
+<div class="disease-card" style="border-left-color: {% if v.classification == 'Pathogenic' %}#dc3545{% elif v.classification == 'Likely pathogenic' %}#fd7e14{% else %}#3498db{% endif %};">
+    <div class="disease-name">{{ v.gene | default('') }} &mdash; {{ v.hgvsp | default(v.hgvsc | default('')) }}</div>
+    <div class="disease-detail">
+        <strong>전사체:</strong> {{ v.transcript | default('N/A') }}
+        {% if v.clinical_nm %} ({{ v.clinical_nm }}){% endif %}
+        &nbsp;|&nbsp;
+        <strong>분류:</strong> {{ v.classification | default('VUS') }}
+        {% if v.acmg_criteria and v.acmg_criteria | length > 0 %}({{ v.acmg_criteria | join(', ') }}){% endif %}
+        <br>
+        {% if v.clinvar_sig %}<strong>ClinVar:</strong> {{ v.clinvar_sig }} &nbsp;|&nbsp;{% endif %}
+        {% if v.hgmd_class %}<strong>HGMD:</strong> {{ v.hgmd_class }} &nbsp;|&nbsp;{% endif %}
+        {% if v.inheritance %}<strong>유전양식:</strong> {{ v.inheritance }}{% endif %}
+        {% if v.reviewer_comment %}<br><strong>검토 의견:</strong> {{ v.reviewer_comment }}{% endif %}
+    </div>
+</div>
+{% endfor %}
+{% endif %}
+
+{% set _rm = data.report_metadata if data.report_metadata else {} %}
+{% set _inc_pgx = _rm.get('include_pgx', true) %}
+{% set _inc_apoe_order = _rm.get('include_apoe_on_proactive_pdf', false) %}
+
+{% if _inc_pgx and data.pgx %}
+{% set gene_results = data.pgx.gene_results if data.pgx.gene_results else [] %}
+{% set actionable = gene_results | selectattr('category', 'equalto', 'actionable') | list %}
+{% if gene_results | length > 0 %}
+<div class="page-break"></div>
+<h2>유전자별 결과 (PharmCAT)</h2>
+{% if actionable | length > 0 %}
+<div class="status-section actionable">
+    <div>
+        <span class="status-badge actionable">조치 필요 결과</span>
+    </div>
+    <div class="status-summary">{{ actionable | length }}개 유전자에서 조치가 필요한 약물유전체 결과가 확인되었습니다. 약물 선택 또는 용량 조절이 필요할 수 있습니다.</div>
+</div>
+{% else %}
+<div class="status-section normal">
+    <div>
+        <span class="status-badge normal">정상</span>
+    </div>
+    <div class="status-summary">조치가 필요한 약물유전체 변이가 확인되지 않았습니다. 평가된 유전자에 대해 표준 약물 선택 및 용량이 적용됩니다.</div>
+</div>
+{% endif %}
+<table>
+    <thead>
+        <tr>
+            <th>유전자</th>
+            <th>이배체형</th>
+            <th>표현형</th>
+            <th>대립유전자 기능</th>
+            <th>지침 출처</th>
+            <th>분류</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in gene_results %}
+        <tr>
+            <td><strong>{{ row.gene }}</strong></td>
+            <td style="font-size:7.5pt;">{{ row.diplotype }}</td>
+            <td>{{ row.phenotype }}</td>
+            <td style="font-size:7.5pt;">
+                {% set fns = [] %}
+                {% if row.allele1_function %}{% set _ = fns.append(row.allele1_function) %}{% endif %}
+                {% if row.allele2_function %}{% set _ = fns.append(row.allele2_function) %}{% endif %}
+                {{ fns | join(' / ') if fns else '&mdash;' }}
+            </td>
+            <td>{{ row.guideline_source }}</td>
+            <td>
+                {% if row.category == 'actionable' %}
+                    <span class="badge-actionable">조치 필요</span>
+                {% else %}
+                    <span class="badge-normal">정상</span>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+<div class="clinical-statement">
+    본 약물유전체(PGx) 검사는 약물 대사효소, 운반체 및 약물 표적의 유전자 변이를 평가하여 개인별 약물 반응을 예측합니다. 결과는 PharmCAT 분석 및 CPIC·DPWG 임상 지침에 따릅니다.
+    조치가 필요한 소견은 환자 유전자형에 따라 약물 선택 또는 용량 조절이 필요할 수 있음을 의미합니다. 다른 약물, 장기 기능 및 임상 상태를 포함한 환자의 전체 임상 상황을 고려하여 해석해야 하며, 조치가 필요한 결과에 대해서는 임상 약사 또는 약물유전체 전문가 상담을 권장합니다.
+</div>
+{% endif %}
+
+{% set drug_recs = data.pgx.drug_recommendations if data.pgx.drug_recommendations else [] %}
+{% set custom_results = data.pgx.custom_gene_results if data.pgx.custom_gene_results else [] %}
+{% set custom_variants = custom_results | selectattr('is_variant') | list if custom_results else [] %}
+{% set _pgx_show_drugs = actionable | length > 0 and drug_recs | length > 0 %}
+{% set _pgx_show_custom = custom_results | length > 0 %}
+{% if _pgx_show_drugs or _pgx_show_custom %}
+<div class="page-break"></div>
+{% if _pgx_show_drugs %}
+<h2>약물 처방 권고</h2>
+<p class="text-muted" style="font-size:8pt;margin:6px 0 12px;">CPIC / DPWG 임상 지침에 따른 조치 필요 유전자 약물 권고.</p>
+<table class="drug-rec-table">
+    <thead>
+        <tr>
+            <th>유전자</th>
+            <th>약물</th>
+            <th>출처</th>
+            <th>임상적 영향</th>
+            <th>처방 권고</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for rec in drug_recs %}
+        <tr>
+            <td><strong>{{ rec.gene }}</strong></td>
+            <td><span class="drug-name">{{ rec.drug }}</span></td>
+            <td>{{ rec.source }}</td>
+            <td><span class="rec-text">{{ rec.implication }}</span></td>
+            <td><span class="rec-text">{{ rec.recommendation }}</span></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endif %}
+{% if _pgx_show_custom %}
+<h2{% if _pgx_show_drugs %} style="margin-top:28px;"{% endif %}>확장 PGx 패널 — 큐레이션 변이 유전자형 분석</h2>
+<p class="text-muted" style="font-size:8pt;margin:6px 0 8px;">
+    PharmCAT (CPIC/DPWG) 분석 외 추가 약물유전체 마커.
+    {% if custom_variants | length > 0 %}{{ custom_variants | length }}개 변이 검출.{% else %}변이 미검출; 모든 위치 동형접합 참조형.{% endif %}
+</p>
+<div style="font-size:7pt;color:#475569;margin:0 0 10px;line-height:1.55;padding:6px 8px;border:0.5pt solid #e2e8f0;border-radius:4px;background:#f8fafc;">
+    <strong>상태:</strong>
+    <span style="background:#fef3c7;color:#92400e;padding:1px 5px;border-radius:3px;font-weight:600;">변이</span> = 비참조 대립유전자 보유;
+    <span style="background:#f1f5f9;color:#64748b;padding:1px 5px;border-radius:3px;">참조</span> = 동형접합 참조형(야생형).
+    <strong style="margin-left:6px;">관련 약물:</strong> 변이 존재 시 효능, 대사 또는 안전성에 영향을 받을 수 있는 약물 — 용량 조절, 대체 약물 선택 또는 추가 모니터링이 필요할 수 있습니다.
+    <br>
+    <strong>근거 수준 (CPIC/PharmGKB):</strong>
+    <strong>1A</strong> = CPIC 가이드라인/FDA 라벨;
+    <strong>1B</strong> = 강력한 임상 주석;
+    <strong>2A</strong> = 중등도, 반복 검증;
+    <strong>2B</strong> = 중등도, 제한적 반복;
+    <strong>3</strong> = 낮음/단일 연구;
+    <strong>4</strong> = 예비/시험관 내.
+</div>
+<table>
+    <thead>
+        <tr>
+            <th>유전자</th>
+            <th>rsID</th>
+            <th>변이</th>
+            <th>유전자형</th>
+            <th>임상적 의의</th>
+            <th>관련 약물</th>
+            <th>근거</th>
+            <th>상태</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in custom_results %}
+        <tr>
+            <td><strong>{{ row.gene }}</strong></td>
+            <td style="font-size:7.5pt;">{{ row.rsid }}</td>
+            <td style="font-size:7.5pt;">{{ row.variant_name }}</td>
+            <td style="font-size:7.5pt;">{{ row.genotype }}</td>
+            <td style="font-size:7.5pt;">{{ row.clinical_significance }}</td>
+            <td style="font-size:7.5pt;">{{ row.drugs }}</td>
+            <td style="font-size:7.5pt;">{{ row.evidence_level }}</td>
+            <td>
+                {% if row.is_variant %}
+                    <span class="badge-variant">변이</span>
+                {% else %}
+                    <span class="badge-ref">참조</span>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endif %}
+{% endif %}
+{% endif %}
+
+{% if (_inc_apoe_order or _inc_pgx) and data.pgx and data.pgx.apoe_proactive_summary_html %}
+<div class="page-break"></div>
+<h2>APOE (주도적 건강)</h2>
+{{ data.pgx.apoe_proactive_summary_html|safe }}
+{% endif %}
+
+<div class="disclaimer">
+    <strong>면책 조항:</strong> 본 보고서는 자격을 갖춘 의료 전문가만을 위한 것입니다.
+    변이 분류는 ACMG/AMP 2015 가이드라인(Richards et al., Genet Med 2015)을 따릅니다.
+    모든 결과는 임상 소견, 가족력 및 기타 관련 검사 데이터를 고려하여 해석되어야 합니다.
+    변이 분류 결과는 검사 대상자가 해당 질환을 가지고 있음을 의미하지 않을 수 있습니다.
+    양성 또는 불확실한 결과에 대해서는 유전 상담을 권장합니다.
+    본 검사는 모든 질환 유발 변이를 검출하지 못할 수 있습니다.
+    음성 결과가 유전적 위험을 완전히 배제하지는 않습니다.
+</div>
+
+<div class="report-footer">
+    <div class="footer-grid">
+        <div>
+            <p><strong>검토자:</strong> {{ data.reviewer.name | default('N/A') }}
+                {% if data.reviewer.institution %} ({{ data.reviewer.institution }}){% endif %}
+            </p>
+            <p><strong>파이프라인:</strong> {{ data.report_metadata.pipeline_version | default('Genomics Analysis Pipeline v2.0') }}</p>
+        </div>
+        <div class="text-right">
+            <p>변이 분류는 ACMG/AMP 2015 가이드라인을 따릅니다</p>
+            <p>생성일시: {{ data.generated_at | default('') }}</p>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+        <style>
+            /* PDF Page Setup */
+            @page {
+                size: Letter;
+                margin: 0.6in 0.5in 1in 0.5in;
+
+                @top-right { content: element(headerContent); }
+                @bottom-left { content: element(footerContent); }
+                @bottom-right {
+                    content: "Page " counter(page) " of " counter(pages);
+                    font-family: 'Helvetica Neue', Arial, sans-serif;
+                    font-size: 8pt;
+                    color: #94a3b8;
+                }
+            }
+
+            @page :first { @top-right { content: none; } }
+
+            body {
+                font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+                line-height: 1.3;
+                color: #334155;
+                margin: 0;
+            }
+
+            #header-content {
+                position: running(headerContent);
+                font-size: 8pt;
+                color: #64748b;
+                text-align: right;
+            }
+
+            #footer-content {
+                position: running(footerContent);
+                /* FIX: Forces the footer line across the whole page */
+                width: 100%;
+                font-size: 8pt;
+                color: #64748b;
+                line-height: 1.3;
+                border-top: 1px solid #cbd5e1;
+                padding-top: 8px;
+            }
+
+            .new-page { page-break-before: always; }
+
+            /* Branding Header */
+            .brand-header {
+                border-bottom: 1.5px solid #3b82f6;
+                padding-bottom: 8px;
+                margin-bottom: 25px;
+                display: block;
+                /* FIX: Forces the header line across the whole page */
+                width: 100%;
+                clear: both;
+                overflow: hidden;
+            }
+
+            .brand-name {
+                float: left;
+                font-size: 18pt;
+                font-weight: 500;
+                color: #0f172a;
+                letter-spacing: -0.01em;
+                white-space: nowrap;
+                line-height: 40px;
+            }
+
+            .logo-placeholder {
+                float: right;
+                width: 140px;
+                height: 40px;
+                border: 1px dashed #cbd5e1;
+                text-align: center;
+                line-height: 40px;
+                font-size: 6.5pt;
+                color: #94a3b8;
+                text-transform: uppercase;
+            }
+
+            /* INLINE COMPACT PATIENT INFO TABLE */
+            .info-table {
+                width: 100%;
+                border-collapse: collapse;
+                margin-bottom: 35px;
+                table-layout: fixed;
+                clear: both;
+            }
+            .info-table td {
+                padding: 4px 0;
+                vertical-align: middle;
+                border-bottom: 1px solid #f1f5f9;
+                font-size: 7.5pt;
+            }
+            .label {
+                display: inline;
+                font-size: 7.5pt;
+                color: #64748b;
+                text-transform: uppercase;
+                font-weight: 500;
+                margin-right: 4px;
+            }
+            .value { display: inline; color: #1e293b; }
+            .value-bold { display: inline; font-weight: 500; color: #0f172a; }
+
+            /* Results Banners */
+            .banner {
+                padding: 12px 15px;
+                border-radius: 4px;
+                margin-top: 10px;
+                margin-bottom: 40px;
+            }
+            .banner-pos { background-color: #fff1f2; color: #be123c; border: 1px solid #be123c; }
+            .banner-neg { background-color: #f0fdf4; color: #15803d; border: 1px solid #15803d; }
+            .status-text { font-size: 12pt; font-weight: 500; margin: 0; }
+            .banner-desc { margin: 4px 0 0 0; font-size: 8.5pt; color: #334155; }
+
+            /* Findings Table */
+            .summary-table {
+                width: 100%;
+                border-collapse: collapse;
+                margin-bottom: 25px;
+            }
+            .summary-table th {
+                text-align: left;
+                font-size: 8pt;
+                color: #64748b;
+                border-bottom: 1.5px solid #cbd5e1;
+                padding: 4px 5px;
+                text-transform: uppercase;
+                font-weight: 500;  /* <--- This makes the headers Bold */
+            }
+            .summary-table td {
+                padding: 8px 5px;
+                border-bottom: 1px solid #f1f5f9;
+                font-size: 8pt;
+                vertical-align: top;
+            }
+            
+            /* Detailed Interpretations - Page 2 Bolder Designation */
+            .condition-heading {
+                /* FIX: Increased size slightly and added display: block for cleaner line */
+                font-size: 11pt;
+                font-weight: 500;
+                color: #0f172a;
+                margin-bottom: 15px;
+                padding: 4px 0 4px 12px;
+                /* Matches your positive red line from the banner */
+                border-left: 6px solid #be123c;
+                line-height: 1.2;
+                background-color: #f8fafc;
+                display: block;
+            }
+
+            .clinical-statement {
+                font-size: 8pt;
+                color: #64748b;
+                line-height: 1.4;
+                text-align: justify;
+                margin-bottom: 20px;
+                background: #f8fafc;
+                padding: 10px;
+                border-radius: 4px;
+            }
+
+            .section-title {
+                margin-top: 25px;
+                font-size: 11pt;
+                font-weight: 500;
+                color: #0f172a;
+                border-bottom: 1px solid #e2e8f0;
+                padding-bottom: 4px;
+                text-transform: uppercase;
+            }
+
+            .detail-item {
+                margin-top: 25px;
+                padding: 10px 0;
+                page-break-inside: avoid; /* Keeps the whole interpretation on one page */
+                border-bottom: 1px dashed #e2e8f0; /* Separates multiple findings */
+            }
+            .sub-label {
+                font-size: 8pt;
+                font-weight: 500;
+                color: #64748b;
+                text-transform: uppercase;
+                letter-spacing: 0.02em;
+                margin-top: 10px;
+            }
+            /* text for interpretation */
+            .detail-text {
+                font-size: 8pt;
+                color: #334155;
+                margin: 2px 0 0 0;
+                text-align: justify;
+                line-height: 1.3;  /* <--- ADD THIS LINE */
+            }
+
+            .gene-list-grid {
+                font-size: 8pt;
+                color: #94a3b8;
+                margin-top: 10px;
+                line-height: 1.8;      /* Increased spacing between lines for readability */
+                text-align: justify;   /* Aligns edges nicely on the page */
+                word-break: break-all; /* Ensures long gene names don't break the layout */
+            }
+
+            /* PGx structured tables (same data as standalone PGx report) */
+            .banner.banner-pgx-act { background-color: #fffbeb; color: #92400e; border: 1px solid #d97706; }
+            .banner.banner-pgx-ok { background-color: #f0fdf4; color: #15803d; border: 1px solid #15803d; }
+            .badge-actionable { display: inline-block; background: #fef3c7; color: #92400e; font-size: 7pt; font-weight: 600; padding: 1px 6px; border-radius: 3px; text-transform: uppercase; }
+            .badge-normal { display: inline-block; background: #f0fdf4; color: #15803d; font-size: 7pt; font-weight: 500; padding: 1px 6px; border-radius: 3px; text-transform: uppercase; }
+            .badge-variant { display: inline-block; background: #fef3c7; color: #92400e; font-size: 7pt; font-weight: 600; padding: 1px 6px; border-radius: 3px; }
+            .badge-ref { display: inline-block; background: #f1f5f9; color: #64748b; font-size: 7pt; font-weight: 500; padding: 1px 6px; border-radius: 3px; }
+            .drug-rec-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+            .drug-rec-table th { text-align: left; font-size: 7pt; color: #64748b; border-bottom: 1.5px solid #cbd5e1; padding: 4px 4px; text-transform: uppercase; font-weight: 500; }
+            .drug-rec-table td { padding: 6px 4px; border-bottom: 1px solid #f1f5f9; font-size: 7.5pt; vertical-align: top; }
+            .drug-name { font-weight: 600; text-transform: capitalize; }
+            .rec-text { font-size: 7pt; line-height: 1.3; color: #334155; }
+
+            .director-section {
+                margin-top: 50px;
+                padding-top: 10px;
+                border-top: 1px solid #e2e8f0;
+                page-break-inside: avoid;
+            }
+        </style>
+</head>
+<body>
+
+    <div id="header-content">
+        {{ data.primary_patient.name }} | Order ID: {{ data.report_metadata.order_id }}
+    </div>
+
+    <div id="footer-content">
+        <strong>Genolyx Diagnostics</strong> | 1400 16th Street, San Francisco, CA 94103<br>
+        clientservices@genolyx.com | 800.436.3037 | © 2025 Genolyx Corporation
+    </div>
+
+    <div class="brand-header">
+        <div class="brand-name">Proactive</div>
+        <div class="logo-placeholder"><span>Logo Placeholder</span></div>
+    </div>
+
+    <table class="info-table">
+        <tr>
+            <td><span class="label">Patient Name:</span> <span class="value">{{ data.primary_patient.name }}</span></td>
+            <td><span class="label">Hospital:</span> <span class="value">{{ data.report_metadata.hospital }}</span></td>
+        </tr>
+        <tr>
+            <td><span class="label">Date of Birth:</span> <span class="value">{{ data.primary_patient.dob }}</span></td>
+            <td><span class="label">Physician:</span> <span class="value">{{ data.report_metadata.doctor }}</span></td>
+        </tr>
+        <tr>
+            <td><span class="label">Gender:</span> <span class="value">{{ data.primary_patient.gender }}</span></td>
+            <td><span class="label">Collected:</span> <span class="value">{{ data.primary_patient.collection_date }}</span></td>
+        </tr>
+        <tr>
+            <td><span class="label">Order ID:</span> <span class="value">{{ data.report_metadata.order_id }}</span></td>
+            <td><span class="label">Report Date:</span> <span class="value">{{ data.report_metadata.report_date }}</span></td>
+        </tr>
+        <tr>
+            <td><span class="label">Sample ID:</span> <span class="value">{{ data.primary_patient.sample_id }}</span></td>
+            <td><span class="label">Status:</span> <span class="value" style="color:#64748b;">FINAL</span></td>
+        </tr>
+    </table>
+
+    {# Change the check to look at the primary patient's findings #}
+        {% if data.primary_patient.findings | length > 0 %}
+        <div class="banner banner-pos">
+            <p class="status-text">+ POSITIVE</p>
+            <p class="banner-desc">Clinically significant genetic variant(s) identified. See details for the condition(s) listed below.</p>
+        </div>
+        {% else %}
+        <div class="banner banner-neg">
+            <p class="status-text">- NEGATIVE</p>
+            <p class="banner-desc">No clinically significant genetic changes were identified in the genes evaluated.</p>
+        </div>
+        {% endif %}
+
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th width="30%">CONDITION</th>
+                    <th width="15%">GENE</th>
+                    <th width="35%">VARIANT</th>
+                    <th width="20%">CLASSIFICATION</th>
+                </tr>
+            </thead>
+            <tbody>
+                                {% if data.primary_patient.findings and data.primary_patient.findings | length > 0 %}
+                    {% for item in data.primary_patient.findings %}
+                    <tr>
+                        <td>
+                                <span style="font-weight:500;">{{ item.disorder }}</span><br>
+                            <span style="color:#64748b; font-size:7pt;">{{ item.inheritance }}</span>
+                        </td>
+                        <td><span style="font-weight:500;">{{ item.gene }}</span></td>
+                        <td><span style="font-weight:500;">{{ item.mutation }}</span></td>
+                        <td><span style="color:#be123c; font-weight:500;">{{ item.classification }}</span></td>
+                    </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr>
+                        <td colspan="4" style="text-align: center; padding: 30px; color: #64748b; font-style: italic;">
+                            No clinically significant variants detected in the genes evaluated.
+                        </td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+
+    <div class="clinical-statement">
+        This proactive health screening test evaluated <strong>{{ data.genes_evaluated_count }}</strong> gene(s) associated with hereditary conditions that may impact health across a
+        lifetime (interpretation panel; see Genes Evaluated). Variants identified are classified according to ACMG/AMP guidelines and reported when clinically significant. Early
+        identification of genetic risk factors enables proactive monitoring and preventive care strategies. Genetic counseling is
+        recommended to discuss the implications of these results and any appropriate follow-up testing.
+    </div>
+
+            {% if data.primary_patient.findings %}
+        <div class="new-page">
+            <div class="section-title">Detailed Interpretations</div>
+            
+            {% for item in data.primary_patient.findings %}
+            <div class="detail-item">
+                <div class="condition-heading">
+                    {{ item.disorder }}
+                </div>
+                
+                <div style="margin-bottom: 12px;">
+                    <div class="sub-label">Gene Association</div>
+                    <p class="detail-text">
+                        The <strong>{{ item.gene }}</strong> gene is associated with {{ item.disorder }}. {{ item.gene_description }}
+                    </p>
+                </div>
+
+                <div>
+                    <div class="sub-label">Interpretation</div>
+                    <p class="detail-text">
+                        The <strong>{{ item.mutation }}</strong> variant was identified in the <strong>{{ item.gene }}</strong> gene and is associated with {{ item.disorder }}. {{ item.variant_summary }} This finding is classified as <strong>{{ item.classification }}</strong>.
+                    </p>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+    {% if data.dark_genes and (data.dark_genes.report_detailed_html or data.dark_genes.status == 'error') %}
+    <div class="new-page">
+        <div class="section-title">Supplementary analysis</div>
+        {% if data.dark_genes.status == 'error' %}
+        <p class="detail-text" style="white-space:pre-wrap;font-size:8.5pt;">
+            {{ data.dark_genes.report_summary }}
+        </p>
+        {% endif %}
+        {% if data.dark_genes.report_detailed_html %}
+        {# report_detailed_html: one card per approved test (condition-heading + Test analysis + Interpretation) #}
+        <div>
+            {{ data.dark_genes.report_detailed_html|safe }}
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {# include_pgx → structured PGx tables; include_apoe_on_proactive_pdf → APOE tag SNPs #}
+    {% set _rm = data.report_metadata if data.report_metadata else {} %}
+    {% set _inc_pgx = _rm.get('include_pgx', true) %}
+    {% set _inc_apoe_order = _rm.get('include_apoe_on_proactive_pdf', false) %}
+
+    {# Structured PharmCAT + extended panel (curated) — data from pgx_for_pdf merge #}
+    {% if _inc_pgx and data.pgx %}
+    {% set gene_results = data.pgx.gene_results if data.pgx.gene_results else [] %}
+    {% set actionable = gene_results | selectattr('category', 'equalto', 'actionable') | list %}
+    {% if gene_results | length > 0 %}
+    <div class="new-page">
+        <div class="section-title">Pharmacogenomics — gene-level results (PharmCAT)</div>
+        {% if actionable | length > 0 %}
+        <div class="banner banner-pgx-act">
+            <p class="status-text">ACTIONABLE RESULT(S)</p>
+            <p class="banner-desc">{{ actionable | length }} gene(s) with actionable pharmacogenomic findings.</p>
+        </div>
+        {% else %}
+        <div class="banner banner-pgx-ok">
+            <p class="status-text">NO ACTIONABLE PGx FINDINGS</p>
+            <p class="banner-desc">No actionable pharmacogenomic variants were identified among the genes listed below.</p>
+        </div>
+        {% endif %}
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th width="12%">Gene</th>
+                    <th width="18%">Diplotype</th>
+                    <th width="22%">Phenotype</th>
+                    <th width="24%">Allele Functions</th>
+                    <th width="11%">Source</th>
+                    <th width="13%">Category</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in gene_results %}
+                <tr>
+                    <td><span style="font-weight:600;">{{ row.gene }}</span></td>
+                    <td><span style="font-size:7pt;">{{ row.diplotype }}</span></td>
+                    <td>{{ row.phenotype }}</td>
+                    <td style="font-size:7pt;">
+                        {% set fns = [] %}
+                        {% if row.allele1_function %}{% set _ = fns.append(row.allele1_function) %}{% endif %}
+                        {% if row.allele2_function %}{% set _ = fns.append(row.allele2_function) %}{% endif %}
+                        {{ fns | join(' / ') if fns else '&mdash;' }}
+                    </td>
+                    <td>{{ row.guideline_source }}</td>
+                    <td>
+                        {% if row.category == 'actionable' %}
+                            <span class="badge-actionable">Actionable</span>
+                        {% else %}
+                            <span class="badge-normal">Normal</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <div class="clinical-statement" style="margin-top:14px;">
+            This pharmacogenomics (PGx) test evaluates genetic variants in drug-metabolizing enzymes, transporters, and drug targets
+            to predict individual drug response. Results are derived from PharmCAT analysis using CPIC and DPWG clinical guidelines.
+            Actionable findings indicate that drug selection or dose adjustment may be warranted based on the patient's genotype.
+            These results should be interpreted in the context of the patient's complete clinical picture, including other medications,
+            organ function, and clinical status. Consultation with a clinical pharmacist or pharmacogenomics specialist is recommended
+            for actionable results.
+        </div>
+    </div>
+    {% endif %}
+
+    {% set drug_recs = data.pgx.drug_recommendations if data.pgx.drug_recommendations else [] %}
+    {% set custom_results = data.pgx.custom_gene_results if data.pgx.custom_gene_results else [] %}
+    {% set custom_variants = custom_results | selectattr('is_variant') | list if custom_results else [] %}
+    {% set _pgx_show_drugs = actionable | length > 0 and drug_recs | length > 0 %}
+    {% set _pgx_show_custom = custom_results | length > 0 %}
+    {% if _pgx_show_drugs or _pgx_show_custom %}
+    <div class="new-page">
+        {% if _pgx_show_drugs %}
+        <div class="section-title">Drug prescribing recommendations (PGx)</div>
+        <p class="detail-text" style="margin:6px 0 12px;">Based on CPIC / DPWG for genes with actionable findings.</p>
+        <table class="drug-rec-table">
+            <thead>
+                <tr>
+                    <th width="10%">Gene</th>
+                    <th width="16%">Drug</th>
+                    <th width="8%">Source</th>
+                    <th width="30%">Clinical implication</th>
+                    <th width="36%">Prescribing recommendation</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for rec in drug_recs %}
+                <tr>
+                    <td><span style="font-weight:600;">{{ rec.gene }}</span></td>
+                    <td><span class="drug-name">{{ rec.drug }}</span></td>
+                    <td>{{ rec.source }}</td>
+                    <td><span class="rec-text">{{ rec.implication }}</span></td>
+                    <td><span class="rec-text">{{ rec.recommendation }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+        {% if _pgx_show_custom %}
+        <div class="section-title"{% if _pgx_show_drugs %} style="margin-top:28px;"{% endif %}>Extended PGx panel — curated variant genotyping</div>
+        <p class="detail-text" style="margin:6px 0 8px;">
+            Additional pharmacogenomic markers beyond core PharmCAT output; genotyped against curated positions (e.g. ClinPGx).
+            {% if custom_variants | length > 0 %}{{ custom_variants | length }} variant(s) detected.{% else %}No variants detected at typed positions (homozygous reference).{% endif %}
+        </p>
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th width="10%">Gene</th>
+                    <th width="12%">rsID</th>
+                    <th width="12%">Variant</th>
+                    <th width="10%">Genotype</th>
+                    <th width="20%">Significance</th>
+                    <th width="22%">Affected drug(s)</th>
+                    <th width="7%">Evidence</th>
+                    <th width="7%">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in custom_results %}
+                <tr>
+                    <td><span style="font-weight:600;">{{ row.gene }}</span></td>
+                    <td style="font-size:7pt;">{{ row.rsid }}</td>
+                    <td style="font-size:7pt;">{{ row.variant_name }}</td>
+                    <td style="font-size:7pt;">{{ row.genotype }}</td>
+                    <td style="font-size:7pt;">{{ row.clinical_significance }}</td>
+                    <td style="font-size:7pt;">{{ row.drugs }}</td>
+                    <td style="font-size:7pt;">{{ row.evidence_level }}</td>
+                    <td>
+                        {% if row.is_variant %}
+                            <span class="badge-variant">Variant</span>
+                        {% else %}
+                            <span class="badge-ref">Ref</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if (_inc_apoe_order or _inc_pgx) and data.pgx and data.pgx.apoe_proactive_summary_html %}
+    <div class="new-page">
+        <div class="section-title">APOE (proactive health)</div>
+        {{ data.pgx.apoe_proactive_summary_html|safe }}
+    </div>
+    {% endif %}
+
+    <div class="new-page">
+        <div class="section-title">Genes Evaluated</div>
+        <p class="detail-text" style="margin-bottom:10px;font-size:8.5pt;">
+            This report reflects evaluation of <strong>{{ data.genes_evaluated_count }}</strong> gene(s) in the ordered interpretation panel.
+        </p>
+        {% if data.interpretation_genes and data.interpretation_genes | length > 0 %}
+        <div class="gene-list-grid">
+            {{ data.interpretation_genes | join(', ') }}
+        </div>
+        {% else %}
+        <p class="detail-text" style="font-size:8pt;color:#64748b;">Gene symbols are defined by the laboratory order; the count above matches the configured interpretation panel.</p>
+        {% endif %}
+        {% if _inc_pgx and data.pgx and data.pgx.genes_evaluated and data.pgx.genes_evaluated | length > 0 %}
+        {% set pgx_ev = data.pgx.genes_evaluated %}
+        <div style="margin-top:22px;padding-top:16px;border-top:1px solid #e2e8f0;">
+            <div class="sub-label">Pharmacogenomics — genes evaluated (PGx)</div>
+            <p class="detail-text" style="margin-bottom:8px;margin-top:8px;">
+                This pharmacogenomics report lists <strong>{{ pgx_ev | length }}</strong> gene(s) in the interpretation scope; below, <strong>{{ pgx_ev | length }}</strong> gene symbol(s) appear with analysis results.
+                Genes are analyzed via PharmCAT (CPIC/DPWG star-allele calling) and/or curated variant genotyping (ClinPGx).
+            </p>
+            <div class="gene-list-grid">
+                {{ pgx_ev | join(', ') }}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="new-page">
+        <div class="section-title">Methods and Limitations</div>
+        <p class="detail-text">
+        Genomic DNA obtained from the submitted sample is enriched for targeted regions using a hybridization-based protocol, and sequenced using
+        Illumina technology. Unless otherwise indicated, all targeted regions are sequenced with ≥50x depth or are supplemented with additional analysis.
+        Reads are aligned to a reference sequence (GRCh37), and sequence changes are identified and interpreted in the context of a single clinically
+        relevant transcript, indicated in the Genes analyzed section. Enrichment and analysis focus on the coding sequence of the indicated transcripts,
+        20bp of flanking intronic sequence, and other specific genomic regions demonstrated to be causative of disease at the time of assay design.
+        Promoters, untranslated regions, and other non-coding regions are not otherwise interrogated. Exonic deletions and duplications are called using
+        an in-house algorithm that determines copy number at each target by comparing the read depth for each target in the proband sequence with
+        both mean read-depth and read-depth distribution, obtained from a set of clinical samples. Markers across the X and Y chromosomes are
+        analyzed for quality control purposes and may detect deviations from the expected sex chromosome complement. Such deviations may be
+        included in the report in accordance with internal guidelines. Invitae utilizes a classification methodology to identify next-generation sequencing
+        (NGS)-detected variants that require orthogonal confirmation (Lincoln, et al. J Mol Diagn. 2019 Mar;21(2):318-329.). Confirmation of the presence
+        and location of reportable variants is performed based on stringent criteria established by Invitae (1400 16th Street, San Francisco, CA 94103,
+        #05D2040778), as needed, using one of several validated orthogonal approaches (PubMed ID 30610921). The following analyses are performed if
+        relevant to the requisition. For GBA the reference genome has been modified to mask the sites of polymorphic paralog sequence variants (PSVs)
+        in both the gene and pseudogene. For CYP21A2 and GBA, if one or more reportable variants, gene conversion, or fusion event is identified via our
+        NGS pipeline (see Limitations), these variants are confirmed by PacBio sequencing of an amplicon generated by long-range PCR and subsequent
+        short-range PCR. In some cases, it may not be possible to disambiguate between the gene and pseudogene. For GJB2, the reportable range
+        includes large upstream deletions overlapping GJB6. For HBA1/2, the reference genome has been modified to force some sequencing reads
+        derived from HBA1 to align to HBA2, and variant calling algorithms are modified to support an expectation of 4 alleles in these regions. HBA1/2
+        copy number calling is performed by a custom hypothesis testing algorithm which generates diplotype calls. If sequence data for a sample does
+        not support a unique high confidence match from among hypotheses tested, that sample is flagged for manual review. Copy number variation is
+        only reported for coding sequence of HBA1 and HBA2 and the HS-40 region. This assay does not distinguish among the -ɑ3.7 subtypes, and all
+        -ɑ3.7 variants are called as HBA1 deletions. This assay may not detect overlapping copy gain and copy loss events when the breakpoints of those
+        events are similar. For FMR1, triplet repeats are detected by PCR with fluorescently labeled primers followed by capillary electrophoresis.
+        Reference ranges: Normal: 45 CGG repeats, intermediate: 45-54 CGG repeats, premutation: 55-200 CGG repeats, full mutation: >200 CGG
+        repeats. For alleles with 55-90 triplet repeats, the region surrounding the FMR1 repeat is amplified by PCR. The PCR amplicons are then processed
+        through PacBio SMRTBell library prep and sequenced using PacBio long read technology. The number of AGG interruptions within the 55-90
+        triplet repeat is read directly from the resulting DNA sequences. Technical component of confirmatory sequencing is performed by Invitae
+        Corporation (1400 16th Street, San Francisco, CA 94103, #05D2040778).<br><br>
+        This report only includes variants that have a clinically significant association with the conditions tested as of the report date. Variants of
+        uncertain significance, benign variants, and likely benign variants are not included in this report. However, if additional evidence becomes
+        available to indicate that the clinical significance of a variant has changed, Invitae may update this report and provide notification.
+        A PMID is a unique identifier referring to a published, scientific paper. Search by PMID athttp://www.ncbi.nlm.nih.gov/pubmed.
+        An rsID is a unique identifier referring to a single genomic position, and is used to associate population frequency information with sequence
+        changes at that position. Reported population frequencies are derived from a number of public sites that aggregate data from large-scale
+        population sequencing projects, including ExAC (http://exac.broadinstitute.org), gnomAD (http://gnomad.broadinstitute.org), and dbSNP
+        (http://ncbi.nlm.nih.gov/SNP).<br><br>
+        Based on validation study results, this assay achieves >99% analytical sensitivity and specificity for single nucleotide variants, insertions and
+        deletions 15bp in length, and exon-level deletions and duplications. Invitae's methods also detect insertions and deletions larger than 15bp but
+        smaller than a full exon but sensitivity for these may be marginally reduced. Invitae’s deletion/duplication analysis determines copy number at a
+        single exon resolution at virtually all targeted exons. However, in rare situations, single-exon copy number events may not be analyzed due to
+        inherent sequence properties or isolated reduction in data quality. Certain types of variants, such as structural rearrangements (e.g. inversions,
+        gene conversion events, translocations, etc.) or variants embedded in sequence with complex architecture (e.g. short tandem repeats or
+        segmental duplications), may not be detected. Additionally, it may not be possible to fully resolve certain details about variants, such as
+        mosaicism, phasing, or mapping ambiguity. Unless explicitly guaranteed, sequence changes in the promoter, non-coding exons, and other non-
+        coding regions are not covered by this assay. Please consult the test definition on our website for details regarding regions or types of variants
+        that are covered or excluded for this test. This report reflects the analysis of an extracted genomic DNA sample. While this test is intended to
+        reflect the analysis of extracted genomic DNA from a referred patient, in very rare cases the analyzed DNA may not represent that individual’s
+        constitutional genome, such as in the case of a circulating hematolymphoid neoplasm, bone marrow transplant, blood transfusion, chimerism,
+        culture artifact or maternal cell contamination.
+        </p>
+        <div class="director-section">
+            <div style="margin-bottom: 5px;">
+                <img src="signature.png" style="height: 40px; display: block;" alt="Signature">
+            </div>
+            <div style="font-weight: 600; color: #0f172a; font-size: 8.5pt;">Ken Kwon, PhD, FACMG</div>
+            <div style="font-size: 7pt; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em;">Laboratory Director</div>
+        </div>
+</body>
+</html>
