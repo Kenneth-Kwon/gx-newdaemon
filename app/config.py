@@ -50,11 +50,12 @@ class Settings(BaseSettings):
 
     # ─── Platform API (from nipt-daemon's AWS_API_BASE) ────
     platform_api_base: str = Field(
-        default="https://api.genolyx.com",
+        default="https://new-api.genolyx.com/api",
         description="Platform API base URL",
     )
     platform_api_enabled: bool = Field(default=True)
     auth_url: Optional[str] = Field(default=None, description="Authentication endpoint URL")
+    api_access_key: Optional[str] = Field(default=None, description="Outbound platform daemon key (X-API-KEY)")
     api_username: Optional[str] = Field(default=None, description="API login username")
     api_password: Optional[str] = Field(default=None, description="API login password")
 
@@ -334,6 +335,17 @@ class Settings(BaseSettings):
 
     def get_carrier_screening_bed_dir(self) -> str:
         return os.path.join(self.carrier_screening_pipeline_dir, "data", "bed")
+
+    @field_validator("platform_api_base", mode="before")
+    @classmethod
+    def _normalize_platform_api_base(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+    @model_validator(mode="after")
+    def _default_auth_url(self) -> "Settings":
+        if not (self.auth_url or "").strip():
+            self.auth_url = f"{self.platform_api_base}/auth/login"
+        return self
 
     @model_validator(mode="after")
     def _fill_gemini_api_key_from_genetic_reporter_lookup(self) -> "Settings":

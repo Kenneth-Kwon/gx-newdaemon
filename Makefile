@@ -7,7 +7,7 @@ COMPOSE_DEV := $(COMPOSE) -f docker-compose-dev.yml
 .PHONY: run-dev run-prod reload-dev down-dev down-prod rebuild-dev rebuild-prod \
         verify-dev verify-prod smoke-dev smoke-prod logs-dev logs-prod ps
 
-# ===== DEV (dev Portal → dev-api.genolyx.com, host :8011) =====
+# ===== DEV (dev Portal → new-api.genolyx.com, host :8011) =====
 run-dev:
 	@mkdir -p session/dev
 	@ENV_FILE=.env.dev GIT_SHA=$(GIT_SHA) \
@@ -45,7 +45,7 @@ logs-dev:
 down-dev:
 	@$(COMPOSE) -p dev down
 
-# ===== PROD (prod Portal → api.genolyx.com, host :8010) =====
+# ===== PROD (prod Portal → new-api.genolyx.com, host :8010) =====
 run-prod:
 	@mkdir -p session/prod
 	@ENV_FILE=.env GIT_SHA=$(GIT_SHA) \

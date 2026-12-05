@@ -41,7 +41,9 @@ def test_fastq_readable_by_process_accepts_host_paths_when_data_alias_readable()
     def fake_isfile(path):
         return path in (R1_DATA, R2_DATA)
 
-    with patch.object(os.path, "isfile", side_effect=fake_isfile), patch.object(
+    with patch.object(os.path, "exists", side_effect=fake_isfile), patch.object(
+        os.path, "isfile", side_effect=fake_isfile
+    ), patch.object(
         os, "access", side_effect=fake_access
     ):
         err = CarrierScreeningPlugin._fastq_readable_by_process(R1_HOST, R2_HOST)

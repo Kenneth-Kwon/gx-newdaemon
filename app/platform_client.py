@@ -18,8 +18,7 @@ from .config import settings
 from .models import (
     NotificationResult, NotificationStatus, OutputFile,
     OrderDetailResponse, OrderDetailSubmit, SequencingRecord, FullOrder, SubmitOrderDto,
-    ClientDetailResponse, ClientApiResponse,
-    PartnerClientResponse, PartnerClientApiResponse,
+    ClientDetailResponse, PartnerClientResponse,
 )
 from .auth_client import auth_request, get_auth_headers
 
@@ -29,19 +28,71 @@ logger = logging.getLogger(__name__)
 # ─── Order detail / sequencing data (from nipt-daemon aws_client) ──
 
 async def get_order_detail(order_id: str) -> OrderDetailResponse:
-    url = f"{settings.platform_api_base}/analysis/order/{order_id}"
+    url = f"{settings.platform_api_base}/orders/{order_id}"
     resp = await auth_request("GET", url)
     resp.raise_for_status()
-    data = resp.json()["data"]
+    data = resp.json()["body"]
+    # Patient/report fields now live in the service-specific serviceData object.
+    data = {**(data.get("serviceData") or {}), **data}
+    if data.get("hospitalName") and not data.get("hospital"):
+        data["hospital"] = {"name": data["hospitalName"]}
     return OrderDetailResponse(**data)
 
 
 async def get_order_sequencing_data(order_id: str) -> List[SequencingRecord]:
-    url = f"{settings.platform_api_base}/analysis/sequencing-data/order/{order_id}"
+    url = f"{settings.platform_api_base}/sequencing-data/orders/{order_id}"
     resp = await auth_request("GET", url)
     resp.raise_for_status()
-    records = resp.json()["data"]
-    return [SequencingRecord(**r) for r in records]
+    records = resp.json()["body"]
+    return [SequencingRecord(
+        id=r["id"], orderId=r.get("orderId") or order_id, clientId=r.get("clientId"),
+        asset={"filename": r["filename"], "path": r["filename"]},
+    ) for r in records]
+
+
+async def resolve_portal_submit(order_id: str, service_type: str, payload: dict) -> SubmitOrderDto:
+    """Resolve omitted metadata from documented order/organization APIs."""
+    data = dict(payload)
+    required = ("patientBirthDate", "sequencingDataMethod", "labIdentifier")
+    if any(data.get(key) is None for key in required):
+        if not (settings.api_access_key or "").strip() and (not settings.api_username or not settings.api_password):
+            raise RuntimeError("Configure API_ACCESS_KEY to resolve order metadata")
+        response = await auth_request("GET", f"{settings.platform_api_base}/orders/{order_id}")
+        order = response.json()["body"]
+        fields = order.get("serviceData") or {}
+        if not isinstance(fields, dict):
+            raise ValueError("Order serviceData must be an object")
+        if data.get("patientBirthDate") is None:
+            data["patientBirthDate"] = fields.get("patientBirthDate") or fields.get("patientBirth")
+        if data.get("sampleBarcode") is None:
+            data["sampleBarcode"] = fields.get("sampleBarcode") or order.get("sampleId")
+        if data.get("labIdentifier") is None:
+            data["labIdentifier"] = fields.get("labIdentifier")
+        if data.get("sequencingDataMethod") is None:
+            data["sequencingDataMethod"] = fields.get("sequencingDataMethod")
+        if data.get("sequencingDataMethod") is None or data.get("labIdentifier") is None:
+            client = None
+            if order.get("clientId"):
+                response = await auth_request("GET", f"{settings.platform_api_base}/organization/clients/{order['clientId']}")
+                client = response.json()["body"]
+            elif order.get("partnerId"):
+                response = await auth_request("GET", f"{settings.platform_api_base}/organization/partners/{order['partnerId']}/client")
+                client = response.json()["body"]
+            if client:
+                if data.get("sequencingDataMethod") is None:
+                    data["sequencingDataMethod"] = client.get("sequencingDataMethod")
+                if data.get("labIdentifier") is None:
+                    response = await auth_request("GET", f"{settings.platform_api_base}/organization/clients/{client['id']}/labs")
+                    data["labIdentifier"] = [lab["identifier"] for lab in response.json()["body"] if lab.get("identifier")]
+    missing = [key for key in required if data.get(key) is None]
+    if missing:
+        raise ValueError("Order metadata is missing: " + ", ".join(missing))
+    if data["sequencingDataMethod"].lower() not in {"remote", "local"}:
+        raise ValueError("sequencingDataMethod must be REMOTE or LOCAL")
+    data["type"] = service_type
+    result = SubmitOrderDto(**data)
+    result.calculate_age()  # Reject invalid dates before scheduling any background work.
+    return result
 
 
 def extract_work_dir(order_id: str) -> str:
@@ -64,10 +115,10 @@ async def download_fastqs(order: FullOrder) -> Tuple[str, str]:
 
 
 async def _download_single_fastq(file_id: str, file_path: str, local_dir: str) -> str:
-    url = f"{settings.platform_api_base}/analysis/sequencing-data/{file_id}"
+    url = f"{settings.platform_api_base}/sequencing-data/{file_id}"
     resp = await auth_request("GET", url)
     resp.raise_for_status()
-    file_url = resp.json()["data"]["url"]
+    file_url = resp.json()["body"]["url"]
     logger.info(f"Downloading FASTQ from S3: {file_url[:80]}...")
     async with httpx.AsyncClient() as client:
         file_resp = await client.get(file_url, timeout=600.0)
@@ -185,12 +236,12 @@ async def fetch_full_order(order_id: str, od: OrderDetailSubmit, dto: SubmitOrde
 
 async def get_client_detail(client_id: str) -> Optional[ClientDetailResponse]:
     try:
-        url = f"{settings.platform_api_base}/organization/client/{client_id}"
+        url = f"{settings.platform_api_base}/organization/clients/{client_id}"
         response = await auth_request(method="GET", url=url)
         if response.status_code != 200:
             return None
-        api_response = ClientApiResponse(**response.json())
-        return api_response.data if api_response.status == 200 else None
+        data = response.json()["body"]
+        return ClientDetailResponse(**{**data, "identifier": data.get("prefix")})
     except Exception as e:
         logger.error(f"Error getting client details for {client_id}: {e}")
         return None
@@ -198,12 +249,12 @@ async def get_client_detail(client_id: str) -> Optional[ClientDetailResponse]:
 
 async def get_client_by_partner(partner_id: str) -> Optional[PartnerClientResponse]:
     try:
-        url = f"{settings.platform_api_base}/organization/partner/{partner_id}/client"
+        url = f"{settings.platform_api_base}/organization/partners/{partner_id}/client"
         response = await auth_request(method="GET", url=url)
         if response.status_code != 200:
             return None
-        api_response = PartnerClientApiResponse(**response.json())
-        return api_response.data if api_response.status == 200 else None
+        data = response.json()["body"]
+        return PartnerClientResponse(**{**data, "identifier": data.get("prefix")})
     except Exception as e:
         logger.error(f"Error getting client by partner {partner_id}: {e}")
         return None
@@ -254,18 +305,9 @@ class PlatformClient:
     async def update_order_status(
         self, order_id: str, service_code: str, status: str, progress: int = 0, message: str = ""
     ) -> NotificationResult:
-        try:
-            if not settings.platform_api_enabled:
-                return self._skipped()
-            url = f"{self.base_url}/analysis/order/{order_id}/status"
-            payload = {"status": status, "progress": progress, "message": message}
-            response = await auth_request(method="PATCH", url=url, json=payload, timeout=10.0)
-            return NotificationResult(
-                status=NotificationStatus.SUCCESS, response_code=response.status_code
-            )
-        except Exception as e:
-            logger.warning(f"Failed to update platform status for {order_id}: {e}")
-            return NotificationResult(status=NotificationStatus.FAILED, message=str(e))
+        # The new OpenAPI has no daemon progress/status mutation endpoint.
+        # Order lifecycle transitions are owned by submit/result/report APIs.
+        return self._skipped("Platform API does not expose daemon progress updates")
 
     async def notify_analysis_result(
         self, order_id: str, service_code: str, success: bool = True, log: str = ""
@@ -273,9 +315,8 @@ class PlatformClient:
         try:
             if not settings.platform_api_enabled:
                 return self._skipped()
-            url = f"{self.base_url}/analysis/result/{order_id}"
+            url = f"{self.base_url}/analysis-results/{order_id}"
             payload = {"success": success, "log": log}
-            await auth_request(method="DELETE", url=url, timeout=10.0)
             response = await auth_request(method="POST", url=url, json=payload, timeout=30.0)
             return NotificationResult(
                 status=NotificationStatus.SUCCESS, response_code=response.status_code
@@ -290,7 +331,7 @@ class PlatformClient:
         try:
             if not settings.platform_api_enabled:
                 return self._skipped()
-            url = f"{self.base_url}/analysis/order/{order_id}/failed"
+            url = f"{self.base_url}/orders/{order_id}/failed"
             payload = {"failedReason": error}
             response = await auth_request(method="PATCH", url=url, json=payload, timeout=10.0)
             return NotificationResult(
@@ -307,26 +348,21 @@ class PlatformClient:
             if not os.path.exists(tar_path):
                 return NotificationResult(status=NotificationStatus.NOT_FOUND, message=f"File not found: {tar_path}")
 
-            url = f"{self.base_url}/analysis/result/{order_id}/file"
-            await auth_request(method="DELETE", url=url, timeout=30.0)
-
+            url = f"{self.base_url}/analysis-results/{order_id}/tar"
             for attempt in range(3):
                 try:
-                    with open(tar_path, 'rb') as f:
-                        response = await auth_request(method="POST", url=url, files={'file': f}, timeout=300.0)
-                    if response.status_code == 200:
-                        logger.info(f"TAR file uploaded for {order_id}")
-                        return NotificationResult(
-                            status=NotificationStatus.SUCCESS, response_code=200
-                        )
-                except Exception as e:
-                    logger.warning(f"Upload attempt {attempt+1}/3 failed for {order_id}: {e}")
+                    ticket = await auth_request(method="POST", url=url, timeout=30.0)
+                    upload = ticket.json()["body"]
+                    await self._put_file(upload["url"], tar_path, "application/octet-stream")
+                    response = await auth_request(method="POST", url=f"{url}/complete", timeout=30.0)
+                    return NotificationResult(
+                        status=NotificationStatus.SUCCESS, response_code=response.status_code
+                    )
+                except Exception:
                     if attempt == 2:
                         raise
                     import asyncio
                     await asyncio.sleep(2)
-
-            return NotificationResult(status=NotificationStatus.FAILED, message="Upload failed after retries")
         except Exception as e:
             logger.error(f"upload_analysis_file failed for {order_id}: {e}")
             return NotificationResult(status=NotificationStatus.FAILED, message=str(e))
@@ -340,27 +376,45 @@ class PlatformClient:
             if not os.path.exists(pdf_path):
                 return NotificationResult(status=NotificationStatus.NOT_FOUND, message=f"PDF not found: {pdf_path}")
 
-            if signed:
-                url = f"{self.base_url}/analysis/order/{order_id}/signed-pdf-result"
-            else:
-                url = f"{self.base_url}/analysis/order/{order_id}/pdf-result"
-
-            with open(pdf_path, 'rb') as f:
-                response = await auth_request(method="POST", url=url, files={'file': f}, timeout=120.0)
-
-            if response.status_code == 200:
-                kind = "signed" if signed else "normal"
-                logger.info(f"Uploaded {kind} PDF for {order_id}")
-                return NotificationResult(status=NotificationStatus.SUCCESS, response_code=200)
-            else:
-                return NotificationResult(
-                    status=NotificationStatus.FAILED,
-                    message=f"PDF upload HTTP {response.status_code}",
-                    response_code=response.status_code,
-                )
+            url = f"{self.base_url}/orders/{order_id}"
+            metadata = {
+                "filename": os.path.basename(pdf_path),
+                "contentType": "application/pdf",
+                "size": os.path.getsize(pdf_path),
+                "signed": signed,
+            }
+            ticket = await auth_request(
+                method="POST", url=f"{url}/report-upload", json=metadata, timeout=30.0
+            )
+            upload = ticket.json()["body"]
+            await self._put_file(upload["uploadUrl"], pdf_path, upload["contentType"])
+            response = await auth_request(
+                method="POST", url=f"{url}/report",
+                json={**metadata, "assetId": upload["assetId"]}, timeout=120.0,
+            )
+            return NotificationResult(
+                status=NotificationStatus.SUCCESS, response_code=response.status_code
+            )
         except Exception as e:
             logger.error(f"upload_pdf_report failed for {order_id}: {e}")
             return NotificationResult(status=NotificationStatus.FAILED, message=str(e))
+
+    @staticmethod
+    async def _put_file(url: str, path: str, content_type: str) -> None:
+        # Signed storage URLs must not receive the platform Authorization header.
+        async def chunks():
+            with open(path, "rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    yield chunk
+
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            response = await client.put(
+                url, content=chunks(), headers={
+                    "Content-Type": content_type,
+                    "Content-Length": str(os.path.getsize(path)),
+                },
+            )
+            response.raise_for_status()
 
     async def upload_all_outputs(
         self, order_id: str, service_code: str, output_files: List[OutputFile]

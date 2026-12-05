@@ -14,6 +14,7 @@ import asyncio
 import csv as _csv
 import glob
 import hmac
+import httpx
 import logging
 from contextlib import asynccontextmanager
 from typing import Dict, Any, List, Optional, Tuple
@@ -35,14 +36,14 @@ from .models import (
     GeneKnowledgeSaveRequest, VariantKnowledgeSaveRequest,
     UpdateFastqPathsRequest, DarkGenesReviewRequest, PgxReviewRequest,
     WesPanelCustomSave,
-    SubmitOrderDto, OrderDetailSubmit, AnalysisStatus, FullOrder,
+    SubmitOrderDto, PortalSubmitOrderDto, OrderDetailSubmit, AnalysisStatus, FullOrder,
 )
 from .queue_manager import get_queue_manager
 from .order_store import ingest_report_json_from_disk
 from .annotation_resources import annotation_resource_report
 from .runner import get_runner
 from .platform_client import (
-    get_platform_client, extract_work_dir, fetch_full_order,
+    get_platform_client, extract_work_dir, fetch_full_order, resolve_portal_submit,
 )
 from .notifier import notify_aws_result, notify_aws_failed, attach_analysis_file, upload_pdf_report
 from .services import load_plugins, get_plugin, list_service_codes, get_all_plugins
@@ -1059,7 +1060,37 @@ def _detect_service_code(dto_type: str) -> str:
         return "nipt"
     if t in _SGNIPT_TYPES or t.upper() in {"SGNIPT", "SG_NIPT", "SG-NIPT"}:
         return "sgnipt"
+    normalized = t.lower().replace("-", "_")
+    if normalized in _CARRIER_LIKE:
+        return normalized
     return "carrier_screening"
+
+
+@app.post("/orders/{service_type}/{order_id}")
+async def portal_submit_order(
+    service_type: str, order_id: str, background: BackgroundTasks,
+    dto: PortalSubmitOrderDto = Body(default_factory=PortalSubmitOrderDto),
+):
+    """Accept the current Portal's service-scoped order submission URL."""
+    if dto.analysisMode != "full":
+        raise HTTPException(501, "algorithm_only submission is not implemented for this endpoint")
+    normalized = service_type.strip().lower().replace("-", "_")
+    if normalized not in _CARRIER_LIKE | {"nipt", "sgnipt", "sg_nipt"}:
+        raise HTTPException(400, f"Unknown service type: {service_type}")
+    if dto.type and _detect_service_code(dto.type) != _detect_service_code(service_type):
+        raise HTTPException(400, "Body type must match the service type in the URL")
+    try:
+        resolved = await resolve_portal_submit(
+            order_id, service_type, dto.model_dump(exclude_none=True)
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logger.warning("Could not resolve submit metadata for %s: %s", order_id, type(exc).__name__)
+        raise HTTPException(502, "Could not retrieve order metadata from platform") from exc
+    return await platform_submit_order(order_id, resolved, background)
 
 
 @app.post("/analysis/order/{order_id}/submit")
@@ -1122,6 +1153,8 @@ async def platform_submit_order(order_id: str, dto: SubmitOrderDto, background: 
             "sample_barcode": dto.sampleBarcode,
             "status": "queued",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error processing submit for {order_id}: {e}")
         raise HTTPException(500, f"Internal server error: {str(e)}")

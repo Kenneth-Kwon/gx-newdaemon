@@ -70,6 +70,16 @@ class SubmitOrderDto(BaseModel):
         return self.sequencingDataMethod.lower() == SequencingMethodType.LOCAL.value
 
 
+class PortalSubmitOrderDto(BaseModel):
+    """Current Portal may supply metadata or let the daemon fetch it by order ID."""
+    patientBirthDate: Optional[str] = None
+    sequencingDataMethod: Optional[str] = None
+    labIdentifier: Optional[List[str]] = None
+    sampleBarcode: Optional[str] = None
+    type: str = ""
+    analysisMode: Literal["full", "algorithm_only"] = "full"
+
+
 class OrderDetailSubmit(BaseModel):
     """Internal simplified order detail for submit processing"""
     id: str
@@ -81,7 +91,7 @@ class OrderDetailSubmit(BaseModel):
 
 
 class OrderDetailResponse(BaseModel):
-    """GET /analysis/order/{order_id} response from Platform"""
+    """GET /api/orders/{orderId} body, with flattened serviceData fields."""
     id: str
     clientId: Optional[str] = None
     partnerId: Optional[str] = None

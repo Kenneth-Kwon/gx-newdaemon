@@ -244,6 +244,9 @@ class AuthClient:
 
     def _extract_access_token(self, data: dict) -> str:
         """응답 데이터에서 accessToken 추출"""
+        if isinstance(data.get("body"), dict):
+            data = data["body"]
+
         # data.data.accessToken 패턴 확인
         if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
             token = (data["data"].get("accessToken") or
@@ -264,6 +267,9 @@ class AuthClient:
 
     def _extract_refresh_token(self, data: dict) -> Optional[str]:
         """응답 데이터에서 refreshToken 추출 (선택사항)"""
+        if isinstance(data.get("body"), dict):
+            data = data["body"]
+
         # data.data.refreshToken 패턴 확인
         if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
             refresh_token = (data["data"].get("refreshToken") or
@@ -279,6 +285,9 @@ class AuthClient:
 
     def _extract_expires_in(self, data: dict) -> int:
         """응답 데이터에서 만료 시간 추출"""
+        if isinstance(data.get("body"), dict):
+            data = data["body"]
+
         # data.data.expires_in 패턴 확인
         if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
             expires_in = (data["data"].get("expires_in") or
@@ -292,13 +301,18 @@ class AuthClient:
 
         return expires_in or 3600  # 기본값 1시간
 
-    async def get_auth_headers(self) -> Dict[str, str]:
-        """인증 헤더 생성"""
+    async def _authorization_headers(self) -> Dict[str, str]:
+        key = (settings.api_access_key or "").strip()
+        if key:
+            return {"X-API-KEY": key}
         token = await self.get_token()
+        return {"Authorization": f"Bearer {token}"}
+
+    async def get_auth_headers(self) -> Dict[str, str]:
         return {
-            "Authorization": f"Bearer {token}",
+            **await self._authorization_headers(),
             "Content-Type": "application/json",
-            "User-Agent": "GX-Daemon/1.0"
+            "User-Agent": "GX-Daemon/1.0",
         }
 
     async def auth_request(self, method: str, url: str, **kwargs) -> httpx.Response:
@@ -317,7 +331,7 @@ class AuthClient:
                 response = await self._make_request(method, url, **kwargs)
                 
                 # 401 에러 시 토큰 갱신 후 재시도
-                if response.status_code == 401:
+                if response.status_code == 401 and not (settings.api_access_key or "").strip():
                     logger.info("Received 401, attempting token refresh and retry")
                     
                     # 토큰 갱신 (refreshToken 또는 재로그인)
@@ -376,10 +390,8 @@ class AuthClient:
 
     async def _make_request(self, method: str, url: str, force_refresh: bool = False, **kwargs) -> httpx.Response:
         """실제 HTTP 요청 수행"""
-        token = await self.get_token(force_refresh=force_refresh)
-
-        headers = kwargs.pop("headers", {})
-        headers["Authorization"] = f"Bearer {token}"
+        headers = dict(kwargs.pop("headers", {}))
+        headers.update(await self._authorization_headers())
 
         timeout = kwargs.pop("timeout", 10.0)
 
@@ -394,8 +406,15 @@ class AuthClient:
 
     async def logout(self):
         """세션 종료 및 토큰 무효화"""
+        if (settings.api_access_key or "").strip():
+            self.clear_token()
+            return
         if not self._auth_tokens:
             logger.debug("No active session to logout")
+            return
+
+        if not self._auth_tokens.has_refresh_token:
+            self.clear_token()
             return
 
         try:
@@ -404,7 +423,8 @@ class AuthClient:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     logout_url,
-                    headers={"Authorization": f"Bearer {self._auth_tokens.access_token.token}"}
+                    headers={"Authorization": f"Bearer {self._auth_tokens.access_token.token}"},
+                    json={"refreshToken": self._auth_tokens.refresh_token},
                 )
 
             if response.status_code == 200:
